@@ -1,0 +1,5 @@
+{
+  "sql_injection.diff": [{"file": "app/users.py", "line": 3, "category": "security"}],
+  "off_by_one.diff": [{"file": "stats/average.py", "line": 3, "category": "bug"}],
+  "clean_change.diff": []
+}

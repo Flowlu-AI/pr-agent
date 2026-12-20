@@ -1,48 +1,87 @@
-# PR agent
+# PR Agent
 
-Reviews a GitHub pull request with Claude and saves the findings in `reviews/`.
-It only reads from GitHub. It never comments, approves, or merges.
+An AI code reviewer that runs as a GitHub Action, powered by Claude or OpenAI. When a pull request is opened, PR Agent reads the changes, asks an LLM to review them, and posts one structured comment with bugs, security issues and suggestions.
 
-The pull request's description, diff, and the full text of up to 20 modified
-files are sent to the Claude API. Only use it on code you are allowed to share.
+The model is never trusted directly. Its output has to pass a strict schema, its findings have to point at lines that actually changed, and secrets are stripped out before anything is sent to it.
 
-## Install
+## How it works
 
-In this folder, run:
+```
+Pull request opened
+        │
+        ▼
+GitHub Action ──► fetch diff ──► guardrails ──► LLM ──► validate ──► filter ──► post comment
+                                    │                      │           │
+                       strip sensitive files     strict Pydantic   drop findings on
+                       redact secrets            schema, retry     files/lines not
+                       size limit                once, then fail   in the diff
+                                                 closed
+```
 
-```powershell
+## Safety design
+
+| Risk | What PR Agent does |
+|---|---|
+| Model returns malformed or unexpected output | Strict Pydantic schema (`extra="forbid"`). One retry with the validation errors, then it fails closed and posts nothing. |
+| Model invents files or line numbers | Every finding is checked against the lines added in the diff. Anything else is dropped and logged. |
+| Secrets in the pull request | API keys, tokens, private keys and passwords are redacted before the diff leaves the runner. Files like `.env` and `*.pem` are removed entirely. |
+| Agent does something it shouldn't | An allow-list of actions: `read_diff`, `read_file`, `post_comment`. Anything else raises an error and is logged. It cannot merge, push, delete or run commands. |
+| Prompt injection in the code under review | The system prompt treats the diff as data, and the schema limits what the model can say. |
+| Malicious forks stealing the API key | The workflow uses `pull_request` (no secrets for forks) and skips PRs from forks. |
+| Too much access | Workflow permissions are limited to reading code and writing one comment. |
+
+Every decision is written to an audit log as one JSON line per event.
+
+## Run it locally
+
+```bash
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt pytest
+cp .env.example .env             # then add ANTHROPIC_API_KEY (or OPENAI_API_KEY)
+
+PYTHONPATH=src python -m pr_agent --diff-file examples/sample.diff
 ```
 
-## Connect to Claude
+On Windows PowerShell, set the path with `$env:PYTHONPATH="src"` first.
 
-This needs a Claude Console account, which is separate from claude.ai and billed
-by usage. Use either option:
+## Use it on a repository
 
-1. **Browser sign-in, no key to manage.** Install Anthropic's `ant` tool from
-   https://github.com/anthropics/anthropic-cli/releases (there is a Windows zip),
-   then run `ant auth login`. If Claude Code later warns that its own login is
-   ending, run `/login` there first. Otherwise it can switch to this sign-in
-   without asking, sending the conversation so far to your Console organization
-   and billing it.
-2. **API key.** Create one at https://platform.claude.com/keys/api-keys. In
-   Windows, search for "Edit environment variables for your account" and add a
-   variable named `ANTHROPIC_API_KEY`. Then open a new terminal.
+1. Add `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) under **Settings → Secrets and variables → Actions**.
+2. Keep `.github/workflows/pr-agent.yml` in the repo.
+3. Open a pull request. PR Agent posts a review comment and updates the same comment on each new push.
 
-Never put a key in these files or paste one into a chat.
+## Tests
 
-## Private repositories
-
-Add a `GITHUB_TOKEN` variable the same way. Use a fine-grained token limited to
-the repositories you need, with read-only access to Contents and Pull requests.
-Public repositories work without one, up to GitHub's hourly limit.
-
-## Use
-
-```powershell
-.\.venv\Scripts\python.exe pr_agent.py https://github.com/owner/repo/pull/123
+```bash
+pytest -q
 ```
 
-- `--dry-run` saves exactly what would be sent, without calling Claude.
-- `--effort medium` costs less. The default is `high`.
+The tests use a fake model, so they run without an API key. They cover malformed output, invalid severities, unexpected fields, hallucinated files and lines, secret redaction, path traversal and blocked actions.
+
+## Evaluation
+
+`evals/` holds diffs with planted bugs and the findings expected for each. `python evals/run_evals.py` reports how many planted bugs the model catches and how many extra findings it adds.
+
+## Project layout
+
+```
+src/pr_agent/
+  schema.py    Pydantic models: the contract the LLM must follow
+  diff.py      Parses a unified diff into commentable lines
+  guard.py     Allow-list, secret redaction, safe file reads
+  llm.py       Prompt and model clients (Claude or OpenAI)
+  review.py    The pipeline: sanitize, review, validate, filter, sort
+  render.py    Markdown comment
+  github.py    Fetch the PR diff, post or update the comment
+  audit.py     JSON audit log
+tests/         Unit tests with a fake model
+evals/         Planted-bug cases and the evaluation script
+```
+
+## Roadmap
+
+- Agent loop: let the model request extra context with `read_file`, through the same guard
+- Inline comments on the exact lines, not just one summary comment
+- Larger evaluation set and precision tracking over time
+- Azure OpenAI support
