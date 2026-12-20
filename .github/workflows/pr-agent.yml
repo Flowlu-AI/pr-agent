@@ -11,6 +11,7 @@ permissions:
   contents: read
   pull-requests: write
   issues: write
+  models: read  # free GitHub Models inference with the built-in token
 
 jobs:
   review:
@@ -24,6 +25,7 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Review pull request
         env:
+          # Optional paid providers. With neither secret set, GitHub Models (free) is used.
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

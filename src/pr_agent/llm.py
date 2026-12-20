@@ -96,12 +96,47 @@ class ClaudeReviewer:
         return _strip_fences(text)
 
 
+class GitHubModelsReviewer:
+    """Free inference through GitHub Models, authenticated with a GitHub token.
+
+    In GitHub Actions the built-in GITHUB_TOKEN works when the workflow grants
+    `models: read`. Locally, use a personal access token with the models scope.
+    """
+
+    BASE_URL = "https://models.github.ai/inference"
+
+    def __init__(self, model: str | None = None):
+        from openai import OpenAI
+
+        token = os.getenv("GITHUB_MODELS_TOKEN") or os.getenv("GITHUB_TOKEN")
+        self.client = OpenAI(base_url=self.BASE_URL, api_key=token)
+        self.model = model or os.getenv("PR_AGENT_MODEL", "openai/gpt-4o-mini")
+
+    def complete(self, diff_text: str, feedback: str | None = None) -> str:
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": "Review this diff:\n\n" + number_diff(diff_text)},
+        ]
+        if feedback:
+            messages.append({"role": "user", "content": _feedback_message(feedback)})
+        response = self.client.chat.completions.create(
+            model=self.model, messages=messages, temperature=0
+        )
+        return _strip_fences(response.choices[0].message.content or "")
+
+
 def make_reviewer() -> Reviewer:
-    """Pick the provider from the environment: Claude if ANTHROPIC_API_KEY is set, else OpenAI."""
+    """Pick the provider.
+
+    PR_AGENT_PROVIDER (claude | openai | github) wins if set. Otherwise: Claude if
+    ANTHROPIC_API_KEY is set, OpenAI if OPENAI_API_KEY is set, else free GitHub Models.
+    """
     provider = os.getenv("PR_AGENT_PROVIDER", "").lower()
     if provider == "claude" or (not provider and os.getenv("ANTHROPIC_API_KEY")):
         return ClaudeReviewer()
-    return OpenAIReviewer()
+    if provider == "openai" or (not provider and os.getenv("OPENAI_API_KEY")):
+        return OpenAIReviewer()
+    return GitHubModelsReviewer()
 
 
 class OpenAIReviewer:

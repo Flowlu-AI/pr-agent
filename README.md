@@ -1,6 +1,6 @@
 # PR Agent
 
-An AI code reviewer that runs as a GitHub Action, powered by Claude or OpenAI. When a pull request is opened, PR Agent reads the changes, asks an LLM to review them, and posts one structured comment with bugs, security issues and suggestions.
+An AI code reviewer that runs as a GitHub Action. It runs free on GitHub Models by default, or on Claude or OpenAI with your own key. When a pull request is opened, PR Agent reads the changes, asks an LLM to review them, and posts one structured comment with bugs, security issues and suggestions.
 
 The model is never trusted directly. Its output has to pass a strict schema, its findings have to point at lines that actually changed, and secrets are stripped out before anything is sent to it.
 
@@ -38,7 +38,7 @@ Every decision is written to an audit log as one JSON line per event.
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt pytest
-cp .env.example .env             # then add ANTHROPIC_API_KEY (or OPENAI_API_KEY)
+cp .env.example .env             # then add a GitHub token with the models permission
 
 PYTHONPATH=src python -m pr_agent --diff-file examples/sample.diff
 ```
@@ -47,7 +47,8 @@ On Windows PowerShell, set the path with `$env:PYTHONPATH="src"` first.
 
 ## Use it on a repository
 
-1. Add `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) under **Settings → Secrets and variables → Actions**.
+1. Nothing to set up for the free default: the workflow uses GitHub Models with the built-in token (`models: read`).
+   To use Claude or OpenAI instead, add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` under **Settings → Secrets and variables → Actions**.
 2. Keep `.github/workflows/pr-agent.yml` in the repo.
 3. Open a pull request. PR Agent posts a review comment and updates the same comment on each new push.
 
@@ -70,7 +71,7 @@ src/pr_agent/
   schema.py    Pydantic models: the contract the LLM must follow
   diff.py      Parses a unified diff into commentable lines
   guard.py     Allow-list, secret redaction, safe file reads
-  llm.py       Prompt and model clients (Claude or OpenAI)
+  llm.py       Prompt and model clients (GitHub Models, Claude, OpenAI)
   review.py    The pipeline: sanitize, review, validate, filter, sort
   render.py    Markdown comment
   github.py    Fetch the PR diff, post or update the comment
