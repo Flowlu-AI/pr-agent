@@ -101,28 +101,42 @@ class GitHubModelsReviewer:
 
     In GitHub Actions the built-in GITHUB_TOKEN works when the workflow grants
     `models: read`. Locally, use a personal access token with the models scope.
+    Uses plain HTTP so any error from the service is reported clearly.
     """
 
-    BASE_URL = "https://models.github.ai/inference"
+    URL = "https://models.github.ai/inference/chat/completions"
 
     def __init__(self, model: str | None = None):
-        from openai import OpenAI
-
-        token = os.getenv("GITHUB_MODELS_TOKEN") or os.getenv("GITHUB_TOKEN")
-        self.client = OpenAI(base_url=self.BASE_URL, api_key=token)
+        self.token = os.getenv("GITHUB_MODELS_TOKEN") or os.getenv("GITHUB_TOKEN") or ""
         self.model = model or os.getenv("PR_AGENT_MODEL", "openai/gpt-4o-mini")
 
     def complete(self, diff_text: str, feedback: str | None = None) -> str:
+        import json
+        import urllib.error
+        import urllib.request
+
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": "Review this diff:\n\n" + number_diff(diff_text)},
         ]
         if feedback:
             messages.append({"role": "user", "content": _feedback_message(feedback)})
-        response = self.client.chat.completions.create(
-            model=self.model, messages=messages, temperature=0
-        )
-        return _strip_fences(response.choices[0].message.content or "")
+        body = json.dumps({"model": self.model, "messages": messages, "temperature": 0}).encode()
+        req = urllib.request.Request(self.URL, data=body, method="POST")
+        req.add_header("Authorization", f"Bearer {self.token}")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Accept", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                payload = json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:500]
+            raise RuntimeError(f"GitHub Models returned HTTP {exc.code}: {detail}") from exc
+        try:
+            content = payload["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError(f"Unexpected GitHub Models response: {str(payload)[:500]}") from exc
+        return _strip_fences(content)
 
 
 def make_reviewer() -> Reviewer:
