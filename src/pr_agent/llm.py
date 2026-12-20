@@ -128,10 +128,17 @@ class GitHubModelsReviewer:
         req.add_header("Accept", "application/json")
         try:
             with urllib.request.urlopen(req, timeout=120) as resp:
-                payload = json.loads(resp.read())
+                raw = resp.read().decode("utf-8", "replace")
+                status, ctype = resp.status, resp.headers.get("Content-Type", "")
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:500]
             raise RuntimeError(f"GitHub Models returned HTTP {exc.code}: {detail}") from exc
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"GitHub Models returned non-JSON (HTTP {status}, {ctype!r}): {raw[:300]!r}"
+            ) from exc
         try:
             content = payload["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as exc:
