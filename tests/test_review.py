@@ -92,11 +92,19 @@ def test_provider_selection(monkeypatch):
     monkeypatch.setattr(llm, "ClaudeReviewer", type("C", (Fake,), {}))
     monkeypatch.setattr(llm, "OpenAIReviewer", type("O", (Fake,), {}))
     monkeypatch.delenv("PR_AGENT_PROVIDER", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     assert type(llm.make_reviewer()).__name__ == "C"
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     assert type(llm.make_reviewer()).__name__ == "O"
+    monkeypatch.setattr(llm, "GeminiReviewer", type("G", (Fake,), {}))
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    assert type(llm.make_reviewer()).__name__ == "G"  # Gemini wins when present
+    monkeypatch.delenv("GEMINI_API_KEY")
     monkeypatch.delenv("OPENAI_API_KEY")
-    monkeypatch.setattr(llm, "GitHubModelsReviewer", type("G", (Fake,), {}))
-    assert type(llm.make_reviewer()).__name__ == "G"
+    import pytest
+
+    with pytest.raises(RuntimeError):
+        llm.make_reviewer()
