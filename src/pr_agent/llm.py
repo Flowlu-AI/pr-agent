@@ -110,7 +110,12 @@ class GeminiReviewer:
     def __init__(self, model: str | None = None):
         from openai import OpenAI
 
-        self.client = OpenAI(base_url=self.BASE_URL, api_key=os.environ["GEMINI_API_KEY"])
+        self.client = OpenAI(
+            base_url=self.BASE_URL,
+            api_key=os.environ["GEMINI_API_KEY"],
+            timeout=60,  # fail fast instead of hanging on an overloaded server
+            max_retries=0,  # retries and fallbacks are handled below
+        )
         self.model = model or os.getenv("PR_AGENT_MODEL", "gemini-3.8-flash")
 
     def complete(self, diff_text: str, feedback: str | None = None) -> str:
@@ -122,7 +127,7 @@ class GeminiReviewer:
             messages.append({"role": "user", "content": _feedback_message(feedback)})
         import time
 
-        from openai import APIStatusError
+        from openai import APIConnectionError, APIStatusError, APITimeoutError
 
         fallbacks = os.getenv(
             "PR_AGENT_FALLBACK_MODELS",
@@ -141,6 +146,14 @@ class GeminiReviewer:
                     )
                     if model != self.model:
                         audit("model_fallback_used", model=model)
+                    break
+                except (APITimeoutError, APIConnectionError) as exc:
+                    last_error = f"{type(exc).__name__} for model '{model}'"
+                    if attempt < len(delays):
+                        audit("model_busy_retry", model=model, status="timeout", wait_s=delays[attempt])
+                        time.sleep(delays[attempt])
+                        continue
+                    audit("model_unavailable", model=model, status="timeout")
                     break
                 except APIStatusError as exc:
                     detail = exc.response.text[:300] if exc.response is not None else str(exc)
