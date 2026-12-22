@@ -109,7 +109,7 @@ class GeminiReviewer:
         from openai import OpenAI
 
         self.client = OpenAI(base_url=self.BASE_URL, api_key=os.environ["GEMINI_API_KEY"])
-        self.model = model or os.getenv("PR_AGENT_MODEL", "gemini-flash-latest")
+        self.model = model or os.getenv("PR_AGENT_MODEL", "gemini-3.8-flash")
 
     def complete(self, diff_text: str, feedback: str | None = None) -> str:
         messages = [
@@ -118,9 +118,17 @@ class GeminiReviewer:
         ]
         if feedback:
             messages.append({"role": "user", "content": _feedback_message(feedback)})
-        response = self.client.chat.completions.create(
-            model=self.model, messages=messages, temperature=0
-        )
+        from openai import APIStatusError
+
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model, messages=messages, temperature=0
+            )
+        except APIStatusError as exc:
+            detail = exc.response.text[:500] if exc.response is not None else str(exc)
+            raise RuntimeError(
+                f"Gemini returned HTTP {exc.status_code} for model '{self.model}': {detail}"
+            ) from exc
         if isinstance(response, str):  # some gateways return text on errors
             raise RuntimeError(f"Unexpected response from Gemini: {response[:300]!r}")
         return _strip_fences(response.choices[0].message.content or "")
