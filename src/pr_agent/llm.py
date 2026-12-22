@@ -124,23 +124,39 @@ class GeminiReviewer:
 
         from openai import APIStatusError
 
+        fallbacks = os.getenv(
+            "PR_AGENT_FALLBACK_MODELS",
+            "gemini-3.8-flash-lite,gemini-flash-lite-latest,gemini-flash-latest",
+        )
+        models = [self.model] + [m.strip() for m in fallbacks.split(",") if m.strip() and m.strip() != self.model]
         retryable = {429, 500, 503}
-        delays = [5, 15, 30]  # seconds between attempts for busy/rate-limited responses
-        for attempt in range(len(delays) + 1):
-            try:
-                response = self.client.chat.completions.create(
-                    model=self.model, messages=messages, temperature=0
-                )
+        delays = [5, 15]  # waits between attempts on the same model
+        response = None
+        last_error = ""
+        for model in models:
+            for attempt in range(len(delays) + 1):
+                try:
+                    response = self.client.chat.completions.create(
+                        model=model, messages=messages, temperature=0
+                    )
+                    if model != self.model:
+                        audit("model_fallback_used", model=model)
+                    break
+                except APIStatusError as exc:
+                    detail = exc.response.text[:300] if exc.response is not None else str(exc)
+                    last_error = f"HTTP {exc.status_code} for model '{model}': {detail}"
+                    if exc.status_code in retryable and attempt < len(delays):
+                        audit("model_busy_retry", model=model, status=exc.status_code, wait_s=delays[attempt])
+                        time.sleep(delays[attempt])
+                        continue
+                    if exc.status_code in retryable or exc.status_code == 404:
+                        audit("model_unavailable", model=model, status=exc.status_code)
+                        break  # try the next model
+                    raise RuntimeError(f"Gemini returned {last_error}") from exc
+            if response is not None:
                 break
-            except APIStatusError as exc:
-                detail = exc.response.text[:500] if exc.response is not None else str(exc)
-                if exc.status_code in retryable and attempt < len(delays):
-                    audit("model_busy_retry", status=exc.status_code, wait_s=delays[attempt])
-                    time.sleep(delays[attempt])
-                    continue
-                raise RuntimeError(
-                    f"Gemini returned HTTP {exc.status_code} for model '{self.model}': {detail}"
-                ) from exc
+        if response is None:
+            raise RuntimeError(f"All Gemini models unavailable. Last error: {last_error}")
         if isinstance(response, str):  # some gateways return text on errors
             raise RuntimeError(f"Unexpected response from Gemini: {response[:300]!r}")
         return _strip_fences(response.choices[0].message.content or "")
