@@ -1,6 +1,8 @@
 """LLM clients. The reviewer only ever sees a redacted diff and must answer in JSON."""
 
 import os
+
+from .audit import audit
 from typing import Protocol
 
 SYSTEM_PROMPT = """You are a senior software engineer reviewing a pull request.
@@ -118,17 +120,27 @@ class GeminiReviewer:
         ]
         if feedback:
             messages.append({"role": "user", "content": _feedback_message(feedback)})
+        import time
+
         from openai import APIStatusError
 
-        try:
-            response = self.client.chat.completions.create(
-                model=self.model, messages=messages, temperature=0
-            )
-        except APIStatusError as exc:
-            detail = exc.response.text[:500] if exc.response is not None else str(exc)
-            raise RuntimeError(
-                f"Gemini returned HTTP {exc.status_code} for model '{self.model}': {detail}"
-            ) from exc
+        retryable = {429, 500, 503}
+        delays = [5, 15, 30]  # seconds between attempts for busy/rate-limited responses
+        for attempt in range(len(delays) + 1):
+            try:
+                response = self.client.chat.completions.create(
+                    model=self.model, messages=messages, temperature=0
+                )
+                break
+            except APIStatusError as exc:
+                detail = exc.response.text[:500] if exc.response is not None else str(exc)
+                if exc.status_code in retryable and attempt < len(delays):
+                    audit("model_busy_retry", status=exc.status_code, wait_s=delays[attempt])
+                    time.sleep(delays[attempt])
+                    continue
+                raise RuntimeError(
+                    f"Gemini returned HTTP {exc.status_code} for model '{self.model}': {detail}"
+                ) from exc
         if isinstance(response, str):  # some gateways return text on errors
             raise RuntimeError(f"Unexpected response from Gemini: {response[:300]!r}")
         return _strip_fences(response.choices[0].message.content or "")
