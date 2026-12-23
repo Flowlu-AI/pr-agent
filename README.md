@@ -85,3 +85,7 @@ evals/         Planted-bug cases and the evaluation script
 - Inline comments on the exact lines, not just one summary comment
 - Larger evaluation set and precision tracking over time
 - Azure OpenAI support
+
+## Credits
+
+A project by Folu Longe, built with help from Claude, Anthropic's AI assistant.
